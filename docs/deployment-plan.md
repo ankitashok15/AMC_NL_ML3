@@ -5,8 +5,8 @@ This document describes a **reference deployment** aligned with [rag-architectur
 | Tier | Platform | Responsibility |
 |------|-----------|----------------|
 | **Ingestion scheduler** | **GitHub Actions** | Daily corpus pipeline: scrape → chunk → embed → Chroma Cloud |
-| **Backend API** | **Render** | FastAPI app (`phase_10_api_ui` / `amc_nl_api`): orchestration, RAG, thread store |
-| **Frontend** | **Vercel** | Static hosting for the Phase 10 chat UI, calling the Render API over HTTPS |
+| **Backend** | **Streamlit** | Interactive app (orchestration, RAG, thread store, chat UI in one Python process) |
+| **Frontend** | **Vercel** | Static hosting for the Phase 10 chat UI: `phase_10_api_ui/amc_nl_api/static/` |
 
 ---
 
@@ -22,20 +22,20 @@ flowchart LR
     CLI --> CHROMA
   end
 
-  subgraph render["Render"]
-    API[FastAPI / uvicorn]
+  subgraph streamlit["Streamlit"]
+    APP[Streamlit app]
   end
 
   subgraph vercel["Vercel"]
     UI[Static HTML/JS/CSS]
   end
 
-  Users((Users)) --> UI
-  UI -->|HTTPS JSON| API
-  API --> CHROMA
+  Users((Users)) --> APP
+  Users --> UI
+  APP --> CHROMA
 ```
 
-- **Scheduler** does not run on Render or Vercel; it runs in CI and **only** updates the vector index (and local-style artifacts in workflow logs/artifacts).
+- **Scheduler** does not run inside Streamlit or Vercel; it runs in CI and **only** updates the vector index (and local-style artifacts in workflow logs/artifacts).
 - **Runtime chat** uses the **same** Chroma Cloud project/collection the sync job writes to.
 
 ---
@@ -68,45 +68,38 @@ flowchart LR
 
 ---
 
-## 3. Render — backend (FastAPI)
+## 3. Streamlit — backend (interactive app)
 
 ### 3.1 Service shape
 
 | Setting | Suggested value |
 |---------|-------------------|
-| **Type** | Web Service |
 | **Runtime** | Python **3.12** (match CI where possible) |
-| **Build command** | Install repo packages (example): `pip install -e ./phase_5_runtime -e ./phase_6_retrieval -e ./phase_7_generation -e ./phase_8_guardrails -e ./phase_9_privacy -e ./phase_10_api_ui` (trim optional phases to what you deploy) |
-| **Start command** | `amc-api --host 0.0.0.0 --port $PORT` (Render sets **`PORT`**) |
+| **Dependencies** | Install repo packages (example): `pip install -e ./phase_5_runtime -e ./phase_6_retrieval -e ./phase_7_generation -e ./phase_8_guardrails -e ./phase_9_privacy streamlit` (trim optional phases to what you deploy) plus a **`streamlit run …`** entry module that calls the existing **orchestrator** (`phase_5_runtime`). |
+| **Start command** | `streamlit run your_app.py --server.port $PORT --server.address 0.0.0.0` when the host injects **`PORT`** (e.g. Streamlit Community Cloud or any PaaS). |
 
-Root directory in Render should be the **repository root** (or a subdirectory if you use a monorepo deploy subfolder), with **`PYTHONPATH`** / installs pointing at `phase_*` packages.
+Repository layout should expose **`phase_*`** packages from the **repository root**, same as local editable installs.
 
-### 3.2 Environment variables (backend)
+### 3.2 Environment variables (Streamlit app host)
 
-Set in Render **Environment** (never commit secrets):
+Set in the Streamlit deployment **Secrets / Environment** (never commit secrets):
 
 | Variable | Notes |
 |----------|--------|
-| **`PORT`** | Injected by Render; use **`amc-api`** with `$PORT` as above. |
 | **`CHROMA_API_KEY`**, **`CHROMA_TENANT`**, **`CHROMA_DATABASE`** | Same Cloud project as the GitHub scheduler. |
 | **`GROQ_API_KEY`** / **`AMC_NL_LLM_*`** | Phase 7 generation per [`.env.example`](../.env.example). |
 | **`AMC_NL_*`** | Retrieval, guardrails, privacy flags as needed. |
 
-### 3.3 Cross-origin API (Render ↔ Vercel)
+### 3.3 Streamlit ↔ Vercel static UI
 
-The Phase 10 UI today uses **same-origin** paths (`/api/config`, `/api/threads`, …). When the UI is on **Vercel** and the API on **Render**, the browser origin differs → you must:
-
-1. **Backend:** Enable **CORS** on FastAPI for your Vercel origin(s), e.g. `https://your-app.vercel.app` (and preview URLs if desired).
-2. **Frontend:** Point all API calls at the Render base URL (e.g. `https://amc-nl-api.onrender.com`) via a **build-time or runtime config** (environment variable on Vercel, or a small `config.js` generated at build).
-
-Until CORS and a configurable API base URL are implemented in code, treat this as a **go-live checklist** item.
+If you **also** deploy the Phase 10 **static** bundle on **Vercel**, that UI expects HTTP JSON endpoints (`/api/config`, `/api/threads`, …). **Streamlit is not FastAPI**: it does not expose those routes unless you run **`phase_10_api_ui`** separately or add a thin API. Treat dual deployment as optional; the Streamlit app can own the full chat UX without Vercel.
 
 ### 3.4 Session store
 
-The default **`SessionStore`** is **in-memory** per process. On Render:
+The default **`SessionStore`** is **in-memory** per Streamlit process:
 
-- **Single instance:** acceptable for demos.
-- **Scale / multiple instances:** users may hit different replicas → thread history can appear inconsistent unless you add a **shared session store** (Redis, database) later.
+- **Single replica:** acceptable for demos.
+- **Multiple replicas / restarts:** session state resets unless you add a **shared session store** (Redis, database) later.
 
 Document this limitation in release notes.
 
@@ -128,17 +121,16 @@ Deploy the **static assets** from `phase_10_api_ui/amc_nl_api/static/` (`index.h
 
 ### 4.3 DNS and HTTPS
 
-- Vercel provides HTTPS for the UI.
-- Render provides HTTPS for the API.
-- Ensure the UI never sends secrets; only the backend holds LLM/Chroma keys.
+- Vercel provides HTTPS for the static UI.
+- Ensure the UI never sends secrets; only server-side processes hold LLM/Chroma keys.
 
 ---
 
 ## 5. End-to-end data flow
 
 1. **GitHub Actions** (scheduled) refreshes Groww snapshots, re-embeds when content changes, **upserts** vectors to **Chroma Cloud**.
-2. **Render** runtime connects to the **same** Chroma collection for retrieval.
-3. **Vercel** serves the chat UI; users call **Render** for `/api/config` and `/api/threads/...`.
+2. **Streamlit** runtime connects to the **same** Chroma collection for retrieval.
+3. **Vercel** can serve the static chat assets if you maintain that path; otherwise users rely on the Streamlit UI only.
 
 ---
 
@@ -146,30 +138,31 @@ Deploy the **static assets** from `phase_10_api_ui/amc_nl_api/static/` (`index.h
 
 | Topic | Action |
 |-------|--------|
-| Secrets | GitHub Secrets for CI; Render/Vercel env for runtime; never commit `.env`. |
-| CORS | Restrict origins to your Vercel domain(s), not `*`, in production. |
+| Secrets | GitHub Secrets for CI; Streamlit/Vercel env for runtime; never commit `.env`. |
+| CORS | Relevant only if a **browser** static site on another origin calls a **REST API**; Streamlit’s default app is same-origin to itself. |
 | Privacy | Keep **`AMC_NL_PRIVACY_STRICT=1`** and **`AMC_NL_LOG_USER_CONTENT=0`** in production unless auditing under controlled access. |
-| Rate limits | Consider Render plan limits and optional API throttling for abuse. |
+| Rate limits | Consider host plan limits (Streamlit Cloud / process limits) and optional throttling for abuse. |
 
 ---
 
 ## 7. Rollout checklist
 
 1. [ ] Chroma Cloud collection populated by at least one successful **`workflow_dispatch`** run.
-2. [ ] Render web service healthy (`GET /api/config` returns JSON).
-3. [ ] CORS + absolute API URL wired for Vercel → Render.
-4. [ ] Smoke test: create thread, send factual query, verify citation domain allowlist.
+2. [ ] Streamlit app loads and can run a factual query against Chroma-backed retrieval.
+3. [ ] If using Vercel static UI + separate API, CORS + API base URL wired (see Phase 10 FastAPI path only when that stack is deployed).
+4. [ ] Smoke test: thread continuity within one Streamlit session; verify citation domain allowlist.
 5. [ ] Confirm scheduler cron still runs and **`run_summary.json`** / artifacts look sane on failures.
 
 ---
 
 ## 8. Known gaps (document only)
 
-- **Split UI/API:** requires code changes (CORS + configurable API base in `app.js`) — tracked as implementation work, not automatic from this document alone.
-- **Sticky sessions:** not provided by default; multi-instance Render needs external session storage for strict thread continuity.
+- **Streamlit vs Phase 10 FastAPI:** This repo’s packaged HTTP API remains **`amc_nl_api`** (FastAPI). Streamlit deployment is an alternative **surface** using the same **`Orchestrator`** underneath unless you bridge both.
+- **Sticky sessions:** not provided by default across Streamlit replicas or cold starts without external storage.
 
 ---
 
 ## Document history
 
 - Initial deployment plan: GitHub Actions scheduler, Render backend, Vercel frontend.
+- Backend hosting narrative updated from Render to **Streamlit** (same scheduler + Vercel frontend rows preserved).

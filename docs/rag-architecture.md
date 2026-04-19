@@ -53,7 +53,7 @@ flowchart LR
 
 **Flow summary:**
 
-1. **Ingestion:** The five Groww scheme URLs in §3.1 are fetched by the **scraping service** on demand or via **GitHub Actions** on the **daily 09:15** schedule (or loaded from equivalent offline markdown snapshots for dev), then cleaned, **chunked and embedded** per [chunking-embeddings-architecture.md](./chunking-embeddings-architecture.md); embeddings are staged on disk (**`vectors.npz`**) and **published to Chroma Cloud only** ([Try Chroma](https://www.trychroma.com)) — **not** a local Chroma DB (**§4.4** sync step to be implemented). **PDFs are not used** (see §4.1).
+1. **Ingestion:** The five Groww scheme URLs in §3.1 are fetched by the **scraping service** on demand or via **GitHub Actions** on the **daily 09:15** schedule (or loaded from equivalent offline markdown snapshots for dev), then cleaned, **chunked and embedded** per [chunking-embeddings-architecture.md](./chunking-embeddings-architecture.md); embeddings are staged on disk (**`vectors.npz`**) and **published to Chroma Cloud** ([Try Chroma](https://www.trychroma.com)) via **`ingestion/amc_nl_ingestion/chroma_sync.py`** (**§4.4**) — **not** a local Chroma DB as the production index. CI upserts when **`CHROMA_API_KEY`**, **`CHROMA_TENANT`**, and **`CHROMA_DATABASE`** secrets are configured; otherwise the workflow runs with **`--skip-chroma-sync`** so scrape/chunk/embed still succeed but the Cloud collection is unchanged. **PDFs are not used** (see §4.1).
 2. **Runtime:** User messages enter an **orchestrator** that maintains **thread state**, routes each turn through **intent classification**, runs **retrieval** for factual queries, and **generates** under strict prompts; outputs pass **guardrails** before return.
 
 ---
@@ -143,7 +143,7 @@ Detailed batching, truncation, normalization, and incremental upserts are in **[
 | **Chroma Cloud collection** | **Single logical collection** per environment (e.g. `dev` / `prod`) on **Try Chroma**, holding **1024-d** vectors aligned with **`BAAI/bge-large-en-v1.5`**, keyed by **`chunk_id`**. Metadata supports citations and filters (`source_url`, `scheme_id`, `scheme_name`, `parent_content_hash`, `fetched_at`, `document_type`). |
 | **Metadata filter** | At query time against **Cloud**, constrain by **`scheme_id`** (and optionally `source_url`) when the user names a fund; **`source_url`** on every point for citations. |
 
-**Phase 4.4 — operational steps (architecture only; implementation deferred):**
+**Phase 4.4 — operational steps (architecture; implemented in [`ingestion/amc_nl_ingestion/chroma_sync.py`](../ingestion/amc_nl_ingestion/chroma_sync.py)):**
 
 1. **Provision** a Try Chroma / Chroma Cloud workspace (see [trychroma.com](https://www.trychroma.com)) and obtain **connection settings**: API base URL, **tenant / database / collection** identifiers as applicable to the hosted product, and **credentials** (API token or equivalent).
 2. **Define naming:** one **collection name** for this corpus (e.g. `amc_nl_groww_corpus`) and stable **embedding space** expectation (**1024** dimensions, same as Phase 4.3).
@@ -173,6 +173,15 @@ Detailed batching, truncation, normalization, and incremental upserts are in **[
 **Semantics:** Expect **at-least-once** scheduled runs; make ingestion **idempotent** via `content_hash` so unchanged pages skip heavy re-embedding.
 
 **Failure behavior:** On scrape failure for one URL, log and retry per policy; optionally alert (e.g. Slack/email from a workflow step). Partial success: update indexes for URLs that succeeded; do not wipe the entire index if one fetch fails unless using a transactional replace strategy.
+
+**Implementation (this repo — §4.5 CLI & CI):**
+
+| Piece | Detail |
+|-------|--------|
+| **Package** | `python -m amc_nl_ingestion.cli` (`ingestion/`), same entry as **[`.github/workflows/corpus-daily-scrape.yml`](../.github/workflows/corpus-daily-scrape.yml)** (`--cleanup-before --json-summary --output-dir data/snapshots`). |
+| **Scheduler logs** | Optional **`--log-file`** / **`--log-dir`**; **`ingestion/scripts/run_local_scheduler.ps1`** / **`.sh`** mirror CI with a timestamped log under **`ingestion/logs/`**. |
+| **Pre-run cleanup** | **`--cleanup-before`**: removes snapshot subdirectories not in the current corpus and rotates **`scheduler-*.log`** files ( **`AMC_NL_SCHEDULER_LOG_KEEP`** ). |
+| **Artifacts** | Workflow uploads **`ingestion/data/snapshots`** as a **GitHub Actions artifact** for debugging; runtime **does not read** artifacts—the live assistant queries **Chroma Cloud** populated by successful sync (see §11). |
 
 ---
 
@@ -317,7 +326,7 @@ Aligned with problem constraints:
 | **Backend** | Thread CRUD, orchestration, retrieval, generation, validation. |
 | **Static config** | AMC name, scheme list, allowlisted domains, educational URLs for refusals. |
 
-**Implementation (this repo):** Python package **`phase_10_api_ui/`** (`amc_nl_api`): **FastAPI** server with **`GET /api/config`** (welcome, disclaimer, three example questions, corpus scheme list, allowlisted hosts, educational URLs), **thread CRUD** (`POST/GET/DELETE /api/threads`), chat via **`POST /api/threads/{thread_id}/messages`** (delegates to Phase 5 **orchestrator**). Bundled **static UI** (`amc_nl_api/static/`) — sidebar for **new chat / thread switching**, visible **disclaimer**, example prompts. CLI: **`amc-api`** after `pip install -e phase_10_api_ui`. Session store gains **`clear_thread`** for delete.
+**Implementation (this repo):** Python package **`phase_10_api_ui/`** (`amc_nl_api`): **FastAPI** server with **`GET /api/config`** (welcome, disclaimer, three example questions, corpus scheme list, allowlisted hosts, educational URLs), **thread CRUD** (`POST/GET/DELETE /api/threads`), chat via **`POST /api/threads/{thread_id}/messages`** (delegates to Phase 5 **orchestrator**). Bundled **static UI** (`amc_nl_api/static/`) — sidebar for **new chat / thread switching**, visible **disclaimer**, example prompts. CLI: **`amc-api`** after `pip install -e phase_10_api_ui`. Session store gains **`clear_thread`** for delete. An alternative **interactive** deployment surface is **Streamlit** (same **orchestrator** stack); see **[deployment-plan.md](./deployment-plan.md)**.
 
 ---
 
@@ -359,8 +368,8 @@ flowchart TB
   Scrape --> Vec
 ```
 
-- **Development:** Single process + local vector store; optional snapshots; run the same **chunk → embed → upsert** CLI as in CI (see [chunking-embeddings-architecture.md](./chunking-embeddings-architecture.md)); trigger workflows manually via **`workflow_dispatch`** or run locally.
-- **Small production:** Container(s) with API + volume-backed index; **GitHub Actions** runs **daily at 09:15 IST** (§4.5, cron in UTC) to scrape the five corpus URLs and refresh embeddings.
+- **Development:** Single process + **Chroma Cloud** (or mocks in tests); optional snapshots under `ingestion/data/snapshots`; run the same **chunk → embed → upsert** CLI as in CI (see [chunking-embeddings-architecture.md](./chunking-embeddings-architecture.md)); trigger workflows manually via **`workflow_dispatch`** or **`ingestion/scripts/run_local_scheduler.*`** locally.
+- **Small production:** **GitHub Actions** runs **daily at 09:15 IST** (§4.5, cron in UTC) to refresh snapshots and upsert to **Chroma Cloud**. The **runtime API or Streamlit app** (see **[deployment-plan.md](./deployment-plan.md)**) reads **only from Chroma** at query time—not from uploaded workflow artifacts (artifacts are for audit/debug).
 
 ---
 
@@ -374,7 +383,7 @@ flowchart TB
 | Proper refusal | Dedicated advisory path + educational links. |
 | Multi-thread | Thread id + isolated server-side history. |
 
-Suggested offline checks: small labeled set of queries (factual/advisory/out-of-scope) measuring retrieval hit rate, citation correctness, and refusal precision.
+Suggested offline checks: small labeled set of queries (factual/advisory/out-of-scope) measuring retrieval hit rate, citation correctness, and refusal precision. A broader **edge-case checklist** for regression-style evaluation is in **[evaluation-edge-cases.md](./evaluation-edge-cases.md)**.
 
 ---
 
