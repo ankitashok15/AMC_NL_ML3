@@ -1,0 +1,9 @@
+# Streamlit Cloud / local: pip install -r requirements.txt (from repo root)
+streamlit>=1.28,<2
+
+-e ./phase_5_runtime
+-e ./phase_6_retrieval
+-e ./phase_7_generation
+-e ./phase_8_guardrails
+-e ./phase_9_privacy
+-e ./phase_10_api_ui

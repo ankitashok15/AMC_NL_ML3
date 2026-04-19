@@ -75,8 +75,9 @@ flowchart LR
 | Setting | Suggested value |
 |---------|-------------------|
 | **Runtime** | Python **3.12** (match CI where possible) |
-| **Dependencies** | Install repo packages (example): `pip install -e ./phase_5_runtime -e ./phase_6_retrieval -e ./phase_7_generation -e ./phase_8_guardrails -e ./phase_9_privacy streamlit` (trim optional phases to what you deploy) plus a **`streamlit run …`** entry module that calls the existing **orchestrator** (`phase_5_runtime`). |
-| **Start command** | `streamlit run your_app.py --server.port $PORT --server.address 0.0.0.0` when the host injects **`PORT`** (e.g. Streamlit Community Cloud or any PaaS). |
+| **Dependencies** | Install from repo root: **`pip install -r requirements.txt`** (editable **`phase_*`** installs plus Streamlit). |
+| **Main file** | **`streamlit_app.py`** at repository root (Community Cloud: set this as the app file). |
+| **Start command** | `streamlit run streamlit_app.py --server.port $PORT --server.address 0.0.0.0` when the host injects **`PORT`** (e.g. Streamlit Community Cloud or any PaaS). |
 
 Repository layout should expose **`phase_*`** packages from the **repository root**, same as local editable installs.
 
