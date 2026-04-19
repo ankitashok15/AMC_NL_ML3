@@ -2,13 +2,15 @@
 #
 # Schedule: 09:15 Asia/Kolkata (IST) → 03:45 UTC (GitHub Actions cron is UTC).
 #
-# Required repository secrets (Settings → Secrets and variables → Actions):
-#   CHROMA_API_KEY      — Try Chroma API key
+# Optional repository secrets (Settings → Secrets and variables → Actions):
+#   CHROMA_API_KEY      — Try Chroma API key (omit any one → workflow runs with --skip-chroma-sync)
 #   CHROMA_TENANT       — Tenant UUID from dashboard
 #   CHROMA_DATABASE     — Database name in that tenant
-# Optional:
 #   AMC_NL_CHROMA_COLLECTION — overrides default collection name (amc_nl_groww_corpus)
 #   HF_TOKEN            — only if you need a Hugging Face token for model download
+#
+# When all three CHROMA_* secrets are set, embeddings are upserted to Chroma Cloud.
+# Otherwise the workflow still scrapes, chunks, and embeds locally under artifacts; only Cloud sync is skipped.
 
 name: Corpus daily ingestion
 
@@ -56,25 +58,26 @@ jobs:
           restore-keys: |
             huggingface-${{ runner.os }}-bge-
 
-      - name: Verify Chroma Cloud secrets
-        run: |
-          if [ -z "${CHROMA_API_KEY:-}" ] || [ -z "${CHROMA_TENANT:-}" ] || [ -z "${CHROMA_DATABASE:-}" ]; then
-            echo "::error::Set repository secrets CHROMA_API_KEY, CHROMA_TENANT, and CHROMA_DATABASE for Try Chroma."
-            exit 1
-          fi
-          echo "Chroma secrets present (tenant + database configured)."
-
       - name: Install ingestion package
         run: |
           python -m pip install --upgrade pip
           pip install -e .
 
-      # Full pipeline: scrape → chunks → BGE embeddings → Chroma Cloud upsert (no --skip-embed / no --skip-chroma-sync).
+      # Scrape → chunks → BGE embeddings → Chroma upsert when CHROMA_* secrets are all set; else --skip-chroma-sync.
       # Snapshots under ingestion/data/snapshots for artifact upload.
       - name: Run corpus pipeline (scrape → embed → Chroma)
         id: ingest
         continue-on-error: true
-        run: python -m amc_nl_ingestion.cli --cleanup-before --json-summary --output-dir data/snapshots
+        run: |
+          set -euo pipefail
+          EXTRA=""
+          if [ -z "${CHROMA_API_KEY:-}" ] || [ -z "${CHROMA_TENANT:-}" ] || [ -z "${CHROMA_DATABASE:-}" ]; then
+            echo "::warning::Chroma Cloud secrets not fully configured — running with --skip-chroma-sync. Add repository secrets CHROMA_API_KEY, CHROMA_TENANT, and CHROMA_DATABASE (Settings → Secrets and variables → Actions) to upsert vectors to Try Chroma."
+            EXTRA="--skip-chroma-sync"
+          else
+            echo "Chroma Cloud secrets present; pipeline will sync vectors to Try Chroma."
+          fi
+          python -m amc_nl_ingestion.cli --cleanup-before --json-summary --output-dir data/snapshots ${EXTRA}
 
       - name: Upload snapshot artifacts
         uses: actions/upload-artifact@v4
