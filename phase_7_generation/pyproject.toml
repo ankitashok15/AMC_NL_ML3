@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "amc-nl-generation"
+version = "0.1.0"
+description = "Phase 7 — generation layer (rag-architecture.md §7); Groq + optional OpenAI"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "amc-nl-runtime @ file:../phase_5_runtime",
+  "httpx>=0.27,<1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<9"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["amc_nl_generation*"]

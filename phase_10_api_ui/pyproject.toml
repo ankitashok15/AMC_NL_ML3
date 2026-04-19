@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "amc-nl-api"
+version = "0.1.0"
+description = "Phase 10 — HTTP API + minimal chat UI (rag-architecture.md §10)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115,<1",
+  "uvicorn[standard]>=0.30,<1",
+  # Install sibling editable: pip install -e ./phase_5_runtime
+  "amc-nl-runtime>=0.1.0,<0.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<9", "httpx>=0.27,<1"]
+
+[project.scripts]
+amc-api = "amc_nl_api.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["amc_nl_api*"]
+
+[tool.setuptools.package-data]
+amc_nl_api = ["static/*.html", "static/*.css", "static/*.js"]

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>HDFC scheme facts — AMC NL</title>
+    <link rel="stylesheet" href="/static/ui/styles.css" />
+  </head>
+  <body>
+    <div class="layout">
+      <aside class="threads" aria-label="Chats">
+        <div class="threads-header">
+          <h1>Chats</h1>
+          <button type="button" id="new-chat" class="btn primary">New chat</button>
+        </div>
+        <ul id="thread-list" class="thread-list"></ul>
+      </aside>
+      <main class="chat">
+        <header class="chat-header">
+          <p class="disclaimer" id="disclaimer-line"></p>
+        </header>
+        <section class="welcome" id="welcome-block">
+          <p class="welcome-text" id="welcome-text"></p>
+          <p class="examples-label">Try an example:</p>
+          <ul id="examples" class="examples"></ul>
+        </section>
+        <div id="messages" class="messages" aria-live="polite" hidden></div>
+        <form id="composer" class="composer" autocomplete="off">
+          <textarea
+            id="input"
+            rows="2"
+            placeholder="Ask about expense ratio, loads, or minimums…"
+            maxlength="16000"
+          ></textarea>
+          <button type="submit" class="btn primary" id="send-btn">Send</button>
+        </form>
+      </main>
+    </div>
+    <script src="/static/ui/app.js" defer></script>
+  </body>
+</html>

@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "amc-nl-guardrails"
+version = "0.1.0"
+description = "Phase 8 — post-generation guardrails (rag-architecture.md §8): validation, repair, fallback"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "amc-nl-runtime @ file:../phase_5_runtime",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<9"]
+generation = ["amc-nl-generation @ file:../phase_7_generation"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["amc_nl_guardrails*"]

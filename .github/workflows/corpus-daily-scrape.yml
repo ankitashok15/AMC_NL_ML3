@@ -1,0 +1,91 @@
+# Phase 4.5 — Daily scrape → chunk → embed → Chroma Cloud (docs/rag-architecture.md §4.5, §4.4)
+#
+# Schedule: 09:15 Asia/Kolkata (IST) → 03:45 UTC (GitHub Actions cron is UTC).
+#
+# Required repository secrets (Settings → Secrets and variables → Actions):
+#   CHROMA_API_KEY      — Try Chroma API key
+#   CHROMA_TENANT       — Tenant UUID from dashboard
+#   CHROMA_DATABASE     — Database name in that tenant
+# Optional:
+#   AMC_NL_CHROMA_COLLECTION — overrides default collection name (amc_nl_groww_corpus)
+#   HF_TOKEN            — only if you need a Hugging Face token for model download
+
+name: Corpus daily ingestion
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 03:45 UTC daily == 09:15 IST (Asia/Kolkata; no DST)
+    - cron: "45 3 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: corpus-daily-ingest-${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  ingest-groww-corpus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        working-directory: ingestion
+
+    env:
+      CHROMA_API_KEY: ${{ secrets.CHROMA_API_KEY }}
+      CHROMA_TENANT: ${{ secrets.CHROMA_TENANT }}
+      CHROMA_DATABASE: ${{ secrets.CHROMA_DATABASE }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ingestion/requirements.txt
+
+      - name: Cache Hugging Face hub (BGE weights)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: huggingface-${{ runner.os }}-bge-${{ hashFiles('ingestion/requirements.txt') }}
+          restore-keys: |
+            huggingface-${{ runner.os }}-bge-
+
+      - name: Verify Chroma Cloud secrets
+        run: |
+          if [ -z "${CHROMA_API_KEY:-}" ] || [ -z "${CHROMA_TENANT:-}" ] || [ -z "${CHROMA_DATABASE:-}" ]; then
+            echo "::error::Set repository secrets CHROMA_API_KEY, CHROMA_TENANT, and CHROMA_DATABASE for Try Chroma."
+            exit 1
+          fi
+          echo "Chroma secrets present (tenant + database configured)."
+
+      - name: Install ingestion package
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      # Full pipeline: scrape → chunks → BGE embeddings → Chroma Cloud upsert (no --skip-embed / no --skip-chroma-sync).
+      # Snapshots under ingestion/data/snapshots for artifact upload.
+      - name: Run corpus pipeline (scrape → embed → Chroma)
+        id: ingest
+        continue-on-error: true
+        run: python -m amc_nl_ingestion.cli --cleanup-before --json-summary --output-dir data/snapshots
+
+      - name: Upload snapshot artifacts
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: corpus-snapshots-${{ github.run_id }}
+          path: ingestion/data/snapshots
+          if-no-files-found: warn
+
+      - name: Fail if any corpus URL failed
+        if: steps.ingest.outcome != 'success'
+        run: |
+          echo "::error::One or more corpus URLs failed — check logs and artifact run_summary.json."
+          exit 1

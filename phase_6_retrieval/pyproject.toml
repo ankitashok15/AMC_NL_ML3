@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "amc-nl-retrieval"
+version = "0.1.0"
+description = "Phase 6 — retrieval layer (rag-architecture.md §6): preprocessing, rerank, context pack, evidence"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "amc-nl-runtime @ file:../phase_5_runtime",
+  "sentence-transformers>=3,<4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<9"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["amc_nl_retrieval*"]

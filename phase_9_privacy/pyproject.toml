@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "amc-nl-privacy"
+version = "0.1.0"
+description = "Phase 9 — privacy & security (rag-architecture.md §9): PII screening, safe logs, anonymous threads"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  # Install sibling `phase_5_runtime` editable first: `pip install -e ./phase_5_runtime`
+  "amc-nl-runtime>=0.1.0,<0.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<9"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["amc_nl_privacy*"]
